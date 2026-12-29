@@ -149,7 +149,6 @@ android {
         language { enableSplit = false }
         abi { enableSplit = true }
         density { enableSplit = true }
-        language { enableSplit = true }
     }
 
     packaging {
@@ -169,9 +168,15 @@ android {
 }
 
 dependencies {
+    constraints {
+        implementation("org.bouncycastle:bcprov-jdk15to18:1.87") {
+            because("Fixes CVE-2026-8763, CVE-2026-12860, CVE-2026-13506, CVE-2025-14813, and CVE-2026-0636 pulled transitively by libadb-android")
+        }
+    }
+
     // Core Spectra + Material 3 Expressive Compose
     implementation(libs.androidx.core.ktx)
-    implementation("androidx.core:core-splashscreen:1.0.1")
+    implementation(libs.androidx.core.splashscreen)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)
@@ -200,26 +205,23 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     debugImplementation(libs.androidx.ui.tooling)
 
-    testImplementation("junit:junit:4.13.2")
+    testImplementation(libs.junit)
     // Real org.json for JVM unit tests: the android.jar copy is a stub that returns defaults.
-    testImplementation("org.json:json:20260719")
+    testImplementation(libs.org.json)
 
     // App Dependencies
     implementation(libs.androidx.appcompat)
     implementation(libs.androidx.biometric.ktx)
     implementation(libs.androidx.preference.ktx)
     implementation(libs.androidx.work.runtime.ktx)
-    implementation(libs.insetter)
-    implementation(libs.appiconloader)
-    implementation(libs.commons.text)
     implementation(libs.hiddenapibypass)
     compileOnly(project(":hidden-stubs"))
 
     // Utilities used by native Spectra features
     implementation(libs.gson)
     implementation(libs.colorpicker.compose)
-    implementation("androidx.glance:glance-appwidget:1.1.1")
-    implementation("androidx.glance:glance-material3:1.1.1")
+    implementation(libs.androidx.glance.appwidget)
+    implementation(libs.androidx.glance.material3)
 
     coreLibraryDesugaring(libs.desugar.jdk.libs)
 }
