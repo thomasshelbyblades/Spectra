@@ -33,6 +33,8 @@ def is_beta(version):
 def previous_tag(current, tags, stable_only):
     """Highest tag strictly below `current`. The current version's own (moved) tag and anything newer are ignored."""
     cur = key(current)
+    if cur is None:
+        return None
     best = None
     for t in tags:
         k = key(t)
@@ -47,15 +49,17 @@ def betas_between(current, tags, note_versions):
     """Betas above the previous stable release and below `current`, oldest first. Empty unless `current` is stable."""
     if is_beta(current):
         return []
+    cur = key(current)
+    if cur is None:
+        return []
     prev = previous_tag(current, tags, stable_only=True)
     low = key(prev) if prev else (0, 0, 0)
-    cur = key(current)
-    found = {v.lstrip("v") for v in note_versions if is_beta(v) and low < key(v) < cur}
+    found = {v.removeprefix("v") for v in note_versions if is_beta(v) and low < key(v) < cur}
     return sorted(found, key=key)
 
 
 def _note_versions():
-    return [p.stem.lstrip("v") for p in pathlib.Path(RELEASE_NOTES_DIR).glob("v*.md")]
+    return [p.stem.removeprefix("v") for p in pathlib.Path(RELEASE_NOTES_DIR).glob("v*.md")]
 
 
 if __name__ == "__main__":

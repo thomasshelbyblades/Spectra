@@ -193,7 +193,7 @@
     $$("[data-release-version]").forEach(function (e) { e.textContent = "v" + r.version; });
     $$("[data-release-date]").forEach(function (e) { e.textContent = fmtDate(r.date); });
     $$("[data-release-size]").forEach(function (e) { e.textContent = fmtSize(r.size); });
-    $$("[data-release-link]").forEach(function (e) { e.href = r.url; });
+    $$("[data-release-link]").forEach(function (e) { e.href = /^https?:\/\//i.test(String(r.url || "")) ? r.url : "#"; });
     $$("[data-release-status]").forEach(function (e) { e.textContent = live ? "Latest release, fetched just now" : "Could not reach GitHub. Showing the last known version."; });
     $$("[data-release-sha]").forEach(function (e) {
       if (r.sha) { e.textContent = r.sha; e.classList.remove("placeholder"); }

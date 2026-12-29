@@ -40,14 +40,14 @@ manifest_pkg = root_el.attrib.get("package", "app.spectra.tweaker")
 app_el = root_el.find("application")
 
 declared_components = set()
-for tag in ("activity", "service", "receiver"):
+for tag in ("activity", "service", "receiver", "provider"):
     for el in app_el.findall(tag):
         name = el.attrib.get(f"{ANDROID_NS}name", "")
         if not name:
             continue
         fqn = f"{manifest_pkg}{name}" if name.startswith(".") else name
         declared_components.add(fqn)
-        if fqn.startswith("app.spectra.tweaker.") or fqn.startswith("com.aistra.hail."):
+        if fqn.startswith("app.spectra.tweaker."):
             if fqn not in all_classes:
                 errors.append(f"Manifest <{tag}> class not found: {fqn}")
 

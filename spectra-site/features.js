@@ -109,7 +109,9 @@
   var CATS = []; F.forEach(function (f) { if (CATS.indexOf(f[2]) < 0) CATS.push(f[2]); });
 
   function ic(n) { return '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">' + (FI[n] || FI.star) + "</svg>"; }
-  function esc(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;"); }
+  function esc(s) {
+    return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+  }
   function slug(s) { return s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""); }
   var SHAPES = ["cookie", "sunny", "clover", "flower"];
   function badge(f) { return '<span class="shape shape--sm shape--' + SHAPES[CATS.indexOf(f[2]) % 4] + '" aria-hidden="true">' + ic(f[3]) + "</span>"; }

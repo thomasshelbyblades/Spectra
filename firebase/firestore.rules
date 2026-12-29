@@ -6,10 +6,11 @@ service cloud.firestore {
   match /databases/{database}/documents {
 
     function validFields(d) {
-      return d.keys().hasOnly(['rating', 'name', 'text', 'source', 'appVersion', 'createdAt', 'updatedAt'])
+      return d.keys().hasAll(['rating', 'name', 'text', 'source', 'appVersion', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['rating', 'name', 'text', 'source', 'appVersion', 'createdAt', 'updatedAt'])
         && d.rating is int && d.rating >= 1 && d.rating <= 5
-        && d.name is string && d.name.size() <= 40
-        && d.text is string && d.text.size() <= 1000
+        && d.name is string && d.name.trim().size() > 0 && d.name.size() <= 40
+        && d.text is string && d.text.trim().size() > 0 && d.text.size() <= 1000
         && d.source in ['web', 'app']
         && d.appVersion is string && d.appVersion.size() <= 20
         && d.updatedAt == request.time;
@@ -18,7 +19,9 @@ service cloud.firestore {
     // Anti-spam: an anonymous account must be at least 60 s old before it can post.
     // Scripts that sign up and post instantly are rejected; real users never notice.
     function accountOldEnough() {
-      return request.time > timestamp.value(request.auth.token.auth_time * 1000) + duration.value(60, 's');
+      return request.auth.token.firebase.sign_in_provider == 'anonymous'
+        && request.auth.token.auth_time is int
+        && request.time > timestamp.value(request.auth.token.auth_time * 1000) + duration.value(60, 's');
     }
 
     match /reviews/{uid} {
@@ -37,7 +40,9 @@ service cloud.firestore {
         && request.resource.data.createdAt == resource.data.createdAt
         && request.time > resource.data.updatedAt + duration.value(30, 's');
 
-      allow delete: if request.auth != null && request.auth.uid == uid;
+      allow delete: if request.auth != null
+        && request.auth.uid == uid
+        && request.time > resource.data.updatedAt + duration.value(30, 's');
     }
 
     // Everything else is locked.

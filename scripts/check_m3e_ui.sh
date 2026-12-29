@@ -11,9 +11,9 @@ check_pattern() {
   local matches
 
   if [ -n "$exclude_regex" ]; then
-    matches=$(grep -rnE "$pattern" "$SCREENS_DIR" | grep -vE "$exclude_regex" || true)
+    matches=$(grep -rnE -- "$pattern" "$SCREENS_DIR" | grep -vE "$exclude_regex" || true)
   else
-    matches=$(grep -rnE "$pattern" "$SCREENS_DIR" || true)
+    matches=$(grep -rnE -- "$pattern" "$SCREENS_DIR" || true)
   fi
 
   if [ -n "$matches" ]; then

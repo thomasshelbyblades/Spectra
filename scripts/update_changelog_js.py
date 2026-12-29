@@ -15,18 +15,28 @@ The site's changelog page fetches live from GitHub Releases at runtime;
 this only updates the offline fallback shown when GitHub is unreachable.
 """
 
-import sys, re, pathlib, json
+import sys, re, pathlib
 
 def md_to_js_string(md: str) -> str:
     """Escape a markdown string for embedding as a JS string literal."""
-    return md.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
+    return (
+        md.replace("\\", "\\\\")
+        .replace('"', '\\"')
+        .replace("\r", "\\r")
+        .replace("\n", "\\n")
+        .replace("\u2028", "\\u2028")
+        .replace("\u2029", "\\u2029")
+        .replace("</", "<\\/")
+    )
 
 def build_entry(version: str, date: str, md_body: str, repo: str) -> str:
-    url = f'https://github.com/" + REPO + "/releases/tag/v{version}'
+    v_js = md_to_js_string(version)
+    d_js = md_to_js_string(date)
+    url = md_to_js_string(f"https://github.com/{repo}/releases/tag/v{version}")
     body_js = md_to_js_string(md_body.strip())
     return (
         f'  {{\n'
-        f'    version: "{version}", date: "{date}", url: "{url}",\n'
+        f'    version: "{v_js}", date: "{d_js}", url: "{url}",\n'
         f'    body: "{body_js}"\n'
         f'  }}'
     )
@@ -50,7 +60,7 @@ def main():
 
     # Extract the REPO constant from the file
     repo_m = re.search(r'var REPO\s*=\s*"([^"]+)"', js)
-    repo   = repo_m.group(1) if repo_m else "shreyagarwal72/Spectra"
+    repo   = repo_m.group(1) if repo_m else "thomasshelbyblades/Spectra"
 
     # Bail out if this version is already embedded
     if f'version: "{version}"' in js:
@@ -63,12 +73,12 @@ def main():
     # Pattern: `var EMBEDDED = [{`  →  insert new entry before the first existing one
     pattern = r'(// EMBEDDED[^\n]*\n\s*var EMBEDDED\s*=\s*\[)'
     # Use a function so backslashes in the entry (\\n, \\") are inserted literally, not expanded by re.sub.
-    updated, n = re.subn(pattern, lambda m: m.group(1) + new_entry + ',\n', js, count=1)
+    updated, n = re.subn(pattern, lambda m: m.group(1) + '\n' + new_entry + ',\n', js, count=1)
 
     if n == 0:
         # Fallback: match plain `var EMBEDDED = [{`
         pattern2 = r'(var EMBEDDED\s*=\s*\[)\{'
-        updated, n = re.subn(pattern2, lambda m: m.group(1) + new_entry + ',\n  {', js, count=1)
+        updated, n = re.subn(pattern2, lambda m: m.group(1) + '\n' + new_entry + ',\n  {', js, count=1)
 
     if n == 0:
         print("ERROR: Could not locate EMBEDDED array in changelog.js — no changes made")

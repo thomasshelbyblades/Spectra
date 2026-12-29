@@ -384,12 +384,23 @@
   var mount = document.getElementById("releases"); if (!mount) return;
   var status = document.getElementById("changelog-status");
 
-  function esc(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
+  function esc(s) {
+    return String(s)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+  function safeUrl(u) {
+    var s = String(u || "");
+    return /^https?:\/\//i.test(s) ? s : "#";
+  }
   function inline(s) {
     return esc(s)
       .replace(/`([^`]+)`/g, "<code>$1</code>")
       .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
-      .replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2" rel="noopener">$1</a>');
+      .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" rel="noopener">$1</a>');
   }
   function stripEmoji(s) { return s.replace(/^[^\p{L}\p{N}\[]+/u, "").trim(); }
   function parseBody(md) {
@@ -424,7 +435,7 @@
         (r.date ? '<time datetime="' + esc(r.date) + '">' + esc(fmt(r.date)) + "</time>" : "") + "</div>" +
         (groups.length ? groups.map(function (g) { return '<section class="release__group"><h3>' + inline(g.title) + "</h3>" + list(g.items) + "</section>"; }).join("") : "<p>No notes for this release.</p>") +
         (r.assets ? '<p class="meta">' + r.assets + "</p>" : "") +
-        '<p><a class="btn btn--sm btn--tonal" href="' + esc(r.url) + '" rel="noopener">View on GitHub</a></p>' +
+        '<p><a class="btn btn--sm btn--tonal" href="' + esc(safeUrl(r.url)) + '" rel="noopener">View on GitHub</a></p>' +
         "</article>";
     }).join("");
     mount.setAttribute("aria-busy", "false");
