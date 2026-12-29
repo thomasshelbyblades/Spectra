@@ -973,10 +973,10 @@ class ControlCenterController(
                     } else false
                     if (!launchedDirect) {
                         scope.launch(Dispatchers.IO) {
-                            val flat = "${ai.packageName}/${ai.name}"
+                            val qFlat = app.spectra.tweaker.shizuku.ShellInputValidator.quote("${ai.packageName}/${ai.name}")
                             val launchedShell = CcActions.shell(
-                                "am start -a ${android.service.quicksettings.TileService.ACTION_QS_TILE_PREFERENCES} -n $flat"
-                            ) || CcActions.shell("am start -n $flat")
+                                "am start -a ${android.service.quicksettings.TileService.ACTION_QS_TILE_PREFERENCES} -n $qFlat"
+                            ) || CcActions.shell("am start -n $qFlat")
                             if (!launchedShell) {
                                 withContext(Dispatchers.Main) {
                                     if (fallbackAppIntent != null) {

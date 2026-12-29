@@ -114,6 +114,14 @@ class AdbPairingService : Service() {
                         override fun onResolveFailed(serviceInfo: NsdServiceInfo, errorCode: Int) { resolving = false }
                         override fun onServiceResolved(serviceInfo: NsdServiceInfo) {
                             resolving = false
+                            val host = serviceInfo.host
+                            val isLocalHost = host != null && (
+                                host.isLoopbackAddress ||
+                                    runCatching {
+                                        java.net.NetworkInterface.getByInetAddress(host) != null
+                                    }.getOrDefault(false)
+                                )
+                            if (!isLocalHost) return
                             pairingPort = serviceInfo.port
                             scope.launch {
                                 if (!busy) update(build("Pairing port found", "Tap the button, then type the code from the dialog", withInput = true))

@@ -175,21 +175,29 @@ class ReviewsRepository(context: Context) {
         JsonParser.parseString(httpRaw(method, url, body, bearer, contentType).ifBlank { "{}" }).asJsonObject
 
     private fun httpRaw(method: String, url: String, body: String?, bearer: String? = null, contentType: String = "application/json"): String {
-        val c = URL(url).openConnection() as HttpURLConnection
-        c.requestMethod = method
-        c.connectTimeout = 15_000; c.readTimeout = 15_000
-        bearer?.let { c.setRequestProperty("Authorization", "Bearer $it") }
-        if (body != null) {
-            c.doOutput = true
-            c.setRequestProperty("Content-Type", contentType)
-            c.outputStream.use { it.write(body.toByteArray()) }
+        val parsed = URL(url)
+        if (!parsed.protocol.equals("https", ignoreCase = true)) {
+            throw ReviewsException("Insecure URL scheme")
         }
-        val code = c.responseCode
-        if (code !in 200..299) {
-            c.errorStream?.close()
-            throw ReviewsException(code.toString())
+        val c = parsed.openConnection() as HttpURLConnection
+        try {
+            c.requestMethod = method
+            c.connectTimeout = 15_000; c.readTimeout = 15_000
+            bearer?.let { c.setRequestProperty("Authorization", "Bearer $it") }
+            if (body != null) {
+                c.doOutput = true
+                c.setRequestProperty("Content-Type", contentType)
+                c.outputStream.use { it.write(body.toByteArray()) }
+            }
+            val code = c.responseCode
+            if (code !in 200..299) {
+                c.errorStream?.close()
+                throw ReviewsException(code.toString())
+            }
+            return c.inputStream.bufferedReader().use { it.readText() }
+        } finally {
+            c.disconnect()
         }
-        return c.inputStream.bufferedReader().use { it.readText() }
     }
 
     companion object {

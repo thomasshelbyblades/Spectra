@@ -19,7 +19,6 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
-import sun.security.x509.X509CertInfo
 
 /**
  * libadb connection manager with a key pair that survives app restarts, so a device is paired once and
@@ -67,7 +66,7 @@ internal class SpectraAdbManager(dir: File) : AbsAdbConnectionManager() {
 
     private fun generate(): Pair<PrivateKey, Certificate> {
         val generator = KeyPairGenerator.getInstance("RSA")
-        generator.initialize(2048, SecureRandom.getInstance("SHA1PRNG"))
+        generator.initialize(2048, SecureRandom())
         val pair = generator.generateKeyPair()
         val publicKey = pair.public
         val privateKey = pair.private

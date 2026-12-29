@@ -383,12 +383,13 @@ object CcActions {
         // Never pass a bare spec name to `cmd statusbar click-tile`: ColorOS SystemUI crashes
         // with NullPointerException when ComponentName.unflattenFromString returns null.
         val flat = ComponentName.unflattenFromString(component)?.flattenToString() ?: return@withContext false
-        if (!shell("settings get secure sysui_qs_tiles | grep -qF \"$flat\"")) {
-            shell("cmd statusbar add-tile $flat")
+        val qFlat = app.spectra.tweaker.shizuku.ShellInputValidator.quote(flat)
+        if (!shell("settings get secure sysui_qs_tiles | grep -qF -- $qFlat")) {
+            shell("cmd statusbar add-tile $qFlat")
             kotlinx.coroutines.delay(250L)
         }
-        if (shell("cmd statusbar click-tile $flat")) return@withContext true
-        shell("cmd statusbar add-tile $flat && sleep 0.25 && cmd statusbar click-tile $flat")
+        if (shell("cmd statusbar click-tile $qFlat")) return@withContext true
+        shell("cmd statusbar add-tile $qFlat && sleep 0.25 && cmd statusbar click-tile $qFlat")
     }
 
     /**

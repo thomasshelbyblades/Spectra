@@ -116,7 +116,9 @@ fun PrivacyGuardScreen(navController: NavController) {
                         actionLabel = "Set",
                         onClick = {
                             scope.launch(Dispatchers.IO) {
-                                val ok = ShizukuProcessHelper.runCommand("am set-standby-bucket $pkgName $bucket")
+                                val qPkg = app.spectra.tweaker.shizuku.ShellInputValidator.quote(pkgName)
+                                val qBucket = app.spectra.tweaker.shizuku.ShellInputValidator.quote(bucket)
+                                val ok = ShizukuProcessHelper.runCommand("am set-standby-bucket $qPkg $qBucket")
                                 withContext(Dispatchers.Main) {
                                     SpectraSounds.toastText(
                                         context,

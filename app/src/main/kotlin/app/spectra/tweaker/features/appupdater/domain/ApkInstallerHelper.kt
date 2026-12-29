@@ -12,8 +12,10 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import app.spectra.tweaker.shizuku.ShizukuManager
 import app.spectra.tweaker.shizuku.ShizukuProcessHelper
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.io.FileInputStream
 import java.util.zip.ZipFile
@@ -31,6 +33,9 @@ sealed class InstallResult {
 }
 
 object ApkInstallerHelper {
+    private const val MAX_BUNDLE_ENTRIES = 64
+    private const val MAX_BUNDLE_TOTAL_BYTES = 1024L * 1024L * 1024L // 1 GiB
+    private const val INSTALL_CALLBACK_TIMEOUT_MS = 120_000L
 
     /**
      * Installs single APK or bundle (APKS, APKM, XAPK, ZIP) using chosen mode.
@@ -48,7 +53,7 @@ object ApkInstallerHelper {
         // Shizuku silent install
         if (mode == InstallMode.SHIZUKU_SILENT && ShizukuManager.isReady()) {
             onStatus("Installing via Shizuku...")
-            val (code, out, err) = ShizukuProcessHelper.runCommandDetailed("pm install -r -d ${app.spectra.tweaker.shizuku.ShellInputValidator.quote(file.absolutePath)}")
+            val (code, out, err) = ShizukuProcessHelper.runCommandDetailed("pm install -r ${app.spectra.tweaker.shizuku.ShellInputValidator.quote(file.absolutePath)}")
             return@withContext if (code == 0 || out.contains("Success", ignoreCase = true)) {
                 runCatching { file.delete() }
                 InstallResult.Success
@@ -81,20 +86,36 @@ object ApkInstallerHelper {
         val extractedApks = mutableListOf<File>()
 
         try {
-            val zip = ZipFile(bundleFile)
-            val entries = zip.entries()
-            while (entries.hasMoreElements()) {
-                val entry = entries.nextElement()
-                if (entry.name.endsWith(".apk", ignoreCase = true)) {
-                    // Extract entry
-                    val outFile = File(tempDir, File(entry.name).name)
-                    zip.getInputStream(entry).use { input ->
-                        outFile.outputStream().use { output -> input.copyTo(output) }
+            ZipFile(bundleFile).use { zip ->
+                val entries = zip.entries()
+                var entryCount = 0
+                var totalBytes = 0L
+                while (entries.hasMoreElements()) {
+                    val entry = entries.nextElement()
+                    entryCount++
+                    if (entryCount > MAX_BUNDLE_ENTRIES) {
+                        return@withContext InstallResult.Failed("Bundle contains too many entries")
                     }
-                    extractedApks.add(outFile)
+                    if (!entry.isDirectory && entry.name.endsWith(".apk", ignoreCase = true)) {
+                        val outFile = File(tempDir, File(entry.name).name)
+                        zip.getInputStream(entry).use { input ->
+                            outFile.outputStream().use { output ->
+                                val buf = ByteArray(16 * 1024)
+                                while (true) {
+                                    val n = input.read(buf)
+                                    if (n < 0) break
+                                    totalBytes += n
+                                    if (totalBytes > MAX_BUNDLE_TOTAL_BYTES) {
+                                        return@withContext InstallResult.Failed("Bundle exceeds maximum extraction size")
+                                    }
+                                    output.write(buf, 0, n)
+                                }
+                            }
+                        }
+                        extractedApks.add(outFile)
+                    }
                 }
             }
-            zip.close()
 
             if (extractedApks.isEmpty()) {
                 return@withContext InstallResult.Failed("No APK files found inside bundle")
@@ -107,7 +128,7 @@ object ApkInstallerHelper {
         }
     }
 
-    private fun installViaPackageInstaller(
+    private suspend fun installViaPackageInstaller(
         context: Context,
         apks: List<File>,
         onStatus: (String) -> Unit
@@ -122,62 +143,66 @@ object ApkInstallerHelper {
         }
 
         val sessionId = installer.createSession(params)
-        var userActionIntent: Intent? = null
-        var installFailure: String? = null
-
-        installer.openSession(sessionId).use { session ->
-            for ((idx, apk) in apks.withIndex()) {
-                val name = "split_${idx}_${apk.name}"
-                session.openWrite(name, 0, apk.length()).use { out ->
-                    FileInputStream(apk).use { input -> input.copyTo(out) }
-                    session.fsync(out)
+        val resultDeferred = CompletableDeferred<InstallResult>()
+        val action = "${appContext.packageName}.INSTALL_UPDATE_COMMIT_$sessionId"
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context, intent: Intent) {
+                val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
+                if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+                    val confirmIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
+                    } else {
+                        @Suppress("DEPRECATION")
+                        intent.getParcelableExtra(Intent.EXTRA_INTENT)
+                    }
+                    confirmIntent?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)?.let {
+                        runCatching { appContext.startActivity(it) }
+                    }
+                    resultDeferred.complete(InstallResult.PendingUserConfirmation(confirmIntent))
+                } else if (status == PackageInstaller.STATUS_SUCCESS) {
+                    resultDeferred.complete(InstallResult.Success)
+                } else {
+                    val msg = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "Install code $status"
+                    resultDeferred.complete(InstallResult.Failed(msg))
                 }
             }
+        }
 
-            val action = "${appContext.packageName}.INSTALL_UPDATE_COMMIT_$sessionId"
-            val receiver = object : BroadcastReceiver() {
-                override fun onReceive(ctx: Context, intent: Intent) {
-                    val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
-                    if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
-                        userActionIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
-                        } else {
-                            @Suppress("DEPRECATION")
-                            intent.getParcelableExtra(Intent.EXTRA_INTENT)
-                        }
-                        userActionIntent?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)?.let { appContext.startActivity(it) }
-                    } else if (status != PackageInstaller.STATUS_SUCCESS) {
-                        installFailure = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "Install code $status"
-                    }
-                    if (status != PackageInstaller.STATUS_PENDING_USER_ACTION) {
-                        runCatching { appContext.unregisterReceiver(this) }
-                    }
-                }
-            }
-
+        var registered = false
+        try {
             ContextCompat.registerReceiver(
                 appContext,
                 receiver,
                 IntentFilter(action),
                 ContextCompat.RECEIVER_NOT_EXPORTED
             )
+            registered = true
 
-            val pi = PendingIntent.getBroadcast(
-                appContext,
-                sessionId,
-                Intent(action).setPackage(appContext.packageName),
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
-            )
-            session.commit(pi.intentSender)
-        }
+            installer.openSession(sessionId).use { session ->
+                for ((idx, apk) in apks.withIndex()) {
+                    val name = "split_${idx}_${apk.name}"
+                    session.openWrite(name, 0, apk.length()).use { out ->
+                        FileInputStream(apk).use { input -> input.copyTo(out) }
+                        session.fsync(out)
+                    }
+                }
+                val pi = PendingIntent.getBroadcast(
+                    appContext,
+                    sessionId,
+                    Intent(action).setPackage(appContext.packageName),
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
+                )
+                session.commit(pi.intentSender)
+            }
 
-        // Clean up downloaded base APKs on success
-        apks.forEach { runCatching { it.delete() } }
-
-        return when {
-            userActionIntent != null -> InstallResult.PendingUserConfirmation(userActionIntent)
-            installFailure != null -> InstallResult.Failed(installFailure)
-            else -> InstallResult.Success
+            return withTimeoutOrNull(INSTALL_CALLBACK_TIMEOUT_MS) { resultDeferred.await() }
+                ?: InstallResult.Failed("Installer did not report completion in time")
+        } catch (e: Exception) {
+            runCatching { installer.abandonSession(sessionId) }
+            return InstallResult.Failed(e.message ?: "Installation failed")
+        } finally {
+            if (registered) runCatching { appContext.unregisterReceiver(receiver) }
+            apks.forEach { runCatching { it.delete() } }
         }
     }
 }

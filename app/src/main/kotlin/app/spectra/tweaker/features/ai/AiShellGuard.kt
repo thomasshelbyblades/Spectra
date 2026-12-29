@@ -195,8 +195,31 @@ object AiShellGuard {
         var i = 0
         while (i < words.size && isAssignment(words[i])) i++
         while (i < words.size && baseName(words[i]) in WRAPPERS) {
+            val wrapper = baseName(words[i])
             i++
-            while (i < words.size && (words[i].startsWith("-") || words[i].all { it.isDigit() || it == '.' } || isAssignment(words[i]))) i++
+            while (i < words.size) {
+                val tok = words[i]
+                when {
+                    tok == "--" -> { i++; break }
+                    isAssignment(tok) -> i++
+                    tok.startsWith("-") -> {
+                        val consumesNext = when (wrapper) {
+                            "env" -> tok in setOf("-u", "--unset", "-C", "--chdir", "-S", "--split-string", "-a", "--argv0")
+                            "timeout" -> tok in setOf("-s", "--signal", "-k", "--kill-after")
+                            "nice" -> tok in setOf("-n", "--adjustment")
+                            "ionice" -> tok in setOf("-c", "--class", "-n", "--classdata", "-p", "--pid", "-P", "--pgid", "-u", "--uid")
+                            "stdbuf" -> tok in setOf("-i", "--input", "-o", "--output", "-e", "--error")
+                            "taskset" -> tok in setOf("-c", "--cpu-list", "-p", "--pid")
+                            "chrt" -> tok in setOf("-p", "--pid")
+                            else -> false
+                        }
+                        i += if (consumesNext) 2 else 1
+                    }
+                    wrapper == "timeout" && Regex("^[0-9]+(?:\\.[0-9]+)?[smhd]?$").matches(tok) -> i++
+                    wrapper in setOf("nice", "chrt", "taskset") && tok.all { it.isDigit() || it == '.' } -> i++
+                    else -> break
+                }
+            }
         }
         if (i >= words.size) return null
         val verb = baseName(words[i])
@@ -264,7 +287,29 @@ object AiShellGuard {
         var targets = nonFlags(args)
         when (verb) {
             "chmod", "chown", "chgrp", "chcon" -> targets = targets.drop(1)
-            "cp" -> targets = targets.lastOrNull()?.let { listOf(it) } ?: emptyList()
+            "cp" -> {
+                val explicitTargets = mutableListOf<String>()
+                var idx = 0
+                while (idx < args.size) {
+                    val a = args[idx]
+                    when {
+                        a == "-t" || a == "--target-directory" -> {
+                            args.getOrNull(idx + 1)?.let { explicitTargets += it }
+                            idx += 2
+                        }
+                        a.startsWith("--target-directory=") -> {
+                            explicitTargets += a.removePrefix("--target-directory=")
+                            idx++
+                        }
+                        a.startsWith("-t") && a.length > 2 -> {
+                            explicitTargets += a.removePrefix("-t")
+                            idx++
+                        }
+                        else -> idx++
+                    }
+                }
+                targets = if (explicitTargets.isNotEmpty()) explicitTargets else (targets.lastOrNull()?.let { listOf(it) } ?: emptyList())
+            }
             "truncate", "shred" -> targets = targets.filterNot { it.isNotEmpty() && it.all { c -> c.isDigit() } }
         }
         if (verb == "rm" || verb == "rmdir" || verb == "mv" || verb == "truncate" || verb == "shred") {
@@ -317,10 +362,13 @@ object AiShellGuard {
     }
 
     private fun checkCmd(args: List<String>, protectedPackages: Set<String>): String? {
-        val svc = args.firstOrNull()?.lowercase() ?: return null
+        val svcIndex = args.indexOfFirst { !it.startsWith("-") }
+        if (svcIndex < 0) return null
+        val svc = args[svcIndex].lowercase()
+        val rest = args.drop(svcIndex + 1)
         return when (svc) {
-            "package" -> checkPm(args.drop(1), protectedPackages)
-            "settings" -> checkSettings(args.drop(1))
+            "package" -> checkPm(rest, protectedPackages)
+            "settings" -> checkSettings(rest)
             "notification" -> "cmd notification is blocked (the Share toggle governs notifications)."
             "lock_settings", "device_policy", "input" -> "cmd $svc is blocked."
             "power" -> null

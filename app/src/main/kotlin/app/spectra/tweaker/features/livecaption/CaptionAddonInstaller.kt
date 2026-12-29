@@ -103,7 +103,7 @@ object CaptionAddonInstaller {
         }
         try {
             if (conn.responseCode != HttpURLConnection.HTTP_OK) return null
-            JSONObject(conn.inputStream.bufferedReader().readText())
+            JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
         } finally {
             conn.disconnect()
         }
@@ -121,7 +121,7 @@ object CaptionAddonInstaller {
 
         val verifyErr = verifyDownloadedApk(appCtx, file)
         if (verifyErr != null) {
-            file.delete()
+            runCatching { file.delete() }
             state.value = AddonInstallState.Failed(verifyErr)
             return
         }
@@ -130,11 +130,13 @@ object CaptionAddonInstaller {
         if (runCatching { ShizukuManager.isReady() }.getOrDefault(false)) {
             val shizukuErr = withContext(Dispatchers.IO) { installWithShizuku(file) }
             if (shizukuErr == null) {
+                runCatching { file.delete() }
                 state.value = AddonInstallState.Installed
                 return
             }
         }
         val sessionErr = installWithSession(appCtx, file)
+        runCatching { file.delete() }
         if (sessionErr != null) {
             state.value = AddonInstallState.Failed(sessionErr)
         }
@@ -143,7 +145,9 @@ object CaptionAddonInstaller {
     private suspend fun downloadApk(context: Context, asset: AddonReleaseAsset, onProgress: (Float) -> Unit): File =
         withContext(Dispatchers.IO) {
             val dir = File(context.cacheDir, "caption_addon").apply { mkdirs() }
-            val out = File(dir, asset.name)
+            val safeName = File(asset.name).name.replace(Regex("[^A-Za-z0-9._-]"), "_")
+                .ifBlank { "captions_addon.apk" }
+            val out = File(dir, safeName)
             val conn = (URL(asset.url).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 15_000
                 readTimeout = 30_000

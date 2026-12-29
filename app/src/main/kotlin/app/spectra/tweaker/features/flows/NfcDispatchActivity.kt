@@ -42,7 +42,11 @@ class NfcDispatchActivity : Activity() {
                 FlowEngine.pendingNfc = Triple(uid, payload, System.currentTimeMillis())
                 app.spectra.tweaker.services.SpectraForegroundService.start(applicationContext)
             }
-            Toast.makeText(this, "NFC tag read: ${payload.ifBlank { uid }}", Toast.LENGTH_SHORT).show()
+            val display = payload.ifBlank { uid }
+                .replace(Regex("[\\p{Cntrl}]+"), " ")
+                .trim()
+                .take(80)
+            Toast.makeText(this, "NFC tag read: $display", Toast.LENGTH_SHORT).show()
         }
     }
 

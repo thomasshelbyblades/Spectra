@@ -110,6 +110,8 @@ class FakeShutdownActivity : FragmentActivity() {
     private var pinInput by mutableStateOf("")
     private var pinError by mutableStateOf<String?>(null)
     private var wrongAttempts = 0
+    private var pinLockedUntilMs = 0L
+    private var prefsLoaded by mutableStateOf(false)
     private var lastTapAt = 0L
     private var taps by mutableIntStateOf(0)
 
@@ -164,6 +166,7 @@ class FakeShutdownActivity : FragmentActivity() {
             duressPin = AppPreferences.get(AppPreferences.FAKE_SHUTDOWN_DURESS_PIN, "").first()
             biometricExit = AppPreferences.get(AppPreferences.FAKE_SHUTDOWN_BIOMETRIC_EXIT, true).first()
             intruderOnFail = AppPreferences.get(AppPreferences.FAKE_SHUTDOWN_INTRUDER_ON_FAIL, true).first()
+            prefsLoaded = true
         }
 
         val batterySticky = registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
@@ -312,6 +315,7 @@ class FakeShutdownActivity : FragmentActivity() {
     }
 
     private fun requestExit() {
+        if (!prefsLoaded) return
         if (configuredPin.isNotBlank()) {
             FakeShutdownOverlay.authInFlight = true
             pinInput = ""
@@ -333,12 +337,21 @@ class FakeShutdownActivity : FragmentActivity() {
         FakeShutdownOverlay.authInFlight = false
     }
 
+    private fun pinEquals(a: String, b: String): Boolean =
+        java.security.MessageDigest.isEqual(a.toByteArray(Charsets.UTF_8), b.toByteArray(Charsets.UTF_8))
+
     private fun onPinDigit(digit: String) {
+        val now = System.currentTimeMillis()
+        if (now < pinLockedUntilMs) {
+            val secs = ((pinLockedUntilMs - now) / 1000L).coerceAtLeast(1L)
+            pinError = "Try again in ${secs}s"
+            return
+        }
         if (pinInput.length >= 12) return
         pinError = null
         pinInput += digit
         val targetLen = configuredPin.length.coerceAtLeast(4)
-        if (duressPin.isNotBlank() && pinInput == duressPin && !configuredPin.startsWith(duressPin)) {
+        if (duressPin.isNotBlank() && pinEquals(pinInput, duressPin) && !configuredPin.startsWith(duressPin)) {
             closePinPad()
             EmergencySosManager.triggerSos(
                 applicationContext,
@@ -348,8 +361,9 @@ class FakeShutdownActivity : FragmentActivity() {
             exitFake()
             return
         }
-        if (pinInput == configuredPin) {
+        if (pinEquals(pinInput, configuredPin)) {
             wrongAttempts = 0
+            pinLockedUntilMs = 0L
             closePinPad()
             exitFake()
             return
@@ -357,13 +371,17 @@ class FakeShutdownActivity : FragmentActivity() {
         if (pinInput.length >= targetLen && (duressPin.isBlank() || pinInput.length >= duressPin.length)) {
             wrongAttempts++
             pinInput = ""
-            pinError = "Incorrect PIN"
-            if (intruderOnFail && wrongAttempts >= WRONG_PIN_THRESHOLD) {
-                wrongAttempts = 0
-                runCatching {
-                    IntruderService.onFailedUnlock(applicationContext)
-                    FailedUnlockTracker.recordFailure(applicationContext)
+            if (wrongAttempts >= WRONG_PIN_THRESHOLD) {
+                pinLockedUntilMs = now + 30_000L
+                pinError = "Too many attempts. Try again in 30s"
+                if (intruderOnFail && wrongAttempts % WRONG_PIN_THRESHOLD == 0) {
+                    runCatching {
+                        IntruderService.onFailedUnlock(applicationContext)
+                        FailedUnlockTracker.recordFailure(applicationContext)
+                    }
                 }
+            } else {
+                pinError = "Incorrect PIN"
             }
         }
     }

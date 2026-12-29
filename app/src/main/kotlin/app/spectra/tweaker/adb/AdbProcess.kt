@@ -55,6 +55,7 @@ internal class AdbOutputSplitter(private val onStdout: (ByteArray) -> Unit) {
     private val pidBytes = AdbScript.PID_PREFIX.toByteArray(Charsets.ISO_8859_1)
 
     private var pending = ByteArray(0)
+    private var trailing = java.io.ByteArrayOutputStream()
     private var headDone = false
     private var markerSeen = false
 
@@ -69,13 +70,17 @@ internal class AdbOutputSplitter(private val onStdout: (ByteArray) -> Unit) {
 
     fun feed(chunk: ByteArray) {
         if (chunk.isEmpty()) return
+        if (markerSeen) {
+            trailing.write(chunk)
+            return
+        }
         pending += chunk
         if (!headDone && !consumeHead()) return
-        if (markerSeen) return
         val idx = indexOf(pending, exitBytes)
         if (idx >= 0) {
             if (idx > 0) onStdout(pending.copyOfRange(0, idx))
-            pending = pending.copyOfRange(idx, pending.size)
+            trailing.write(pending, idx, pending.size - idx)
+            pending = ByteArray(0)
             markerSeen = true
         } else {
             val keep = (exitBytes.size - 1).coerceAtMost(pending.size)
@@ -98,13 +103,15 @@ internal class AdbOutputSplitter(private val onStdout: (ByteArray) -> Unit) {
             pending = ByteArray(0)
             return // exit code stays -1: the command never reported
         }
+        val buf = trailing.toByteArray()
+        trailing.reset()
         val numStart = exitBytes.size
         var i = numStart
-        while (i < pending.size && (pending[i] == '-'.code.toByte() || pending[i] in '0'.code.toByte()..'9'.code.toByte())) i++
+        while (i < buf.size && (buf[i] == '-'.code.toByte() || buf[i] in '0'.code.toByte()..'9'.code.toByte())) i++
         val tail = AdbScript.TAIL.toByteArray(Charsets.ISO_8859_1)
-        val ok = i < pending.size && startsWith(pending, tail, i)
-        exitCode = if (ok) String(pending, numStart, i - numStart, Charsets.ISO_8859_1).toIntOrNull() ?: -1 else -1
-        stderr = if (ok) pending.copyOfRange(i + tail.size, pending.size) else ByteArray(0)
+        val ok = i < buf.size && startsWith(buf, tail, i)
+        exitCode = if (ok) String(buf, numStart, i - numStart, Charsets.ISO_8859_1).toIntOrNull() ?: -1 else -1
+        stderr = if (ok) buf.copyOfRange(i + tail.size, buf.size) else ByteArray(0)
         pending = ByteArray(0)
     }
 

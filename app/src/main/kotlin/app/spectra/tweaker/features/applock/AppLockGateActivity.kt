@@ -45,12 +45,12 @@ class AppLockGateActivity : FragmentActivity() {
         const val EXTRA_TARGET_PACKAGE = "target_package"
         private const val AUTHENTICATORS =
             BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL
+        private var failedAttempts = 0
     }
 
     private var targetPackage by mutableStateOf("")
     private var statusText by mutableStateOf<String?>(null)
     private var authInFlight = false
-    private var failedAttempts = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -176,6 +176,7 @@ class AppLockGateActivity : FragmentActivity() {
             object : BiometricPrompt.AuthenticationCallback() {
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
                     authInFlight = false
+                    failedAttempts = 0
                     AppLockManager.markUnlocked(targetPackage)
                     finish()
                 }

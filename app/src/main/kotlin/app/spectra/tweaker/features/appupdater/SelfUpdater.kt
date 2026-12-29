@@ -257,12 +257,27 @@ object SelfUpdater {
     // Download
     private fun updatesDir(context: Context): File = File(context.cacheDir, "updates").apply { mkdirs() }
 
+    private fun isAllowedDownloadUrl(raw: String): Boolean {
+        val url = runCatching { URL(raw) }.getOrNull() ?: return false
+        if (!url.protocol.equals("https", ignoreCase = true)) return false
+        val host = url.host.lowercase()
+        return host == "github.com" || host.endsWith(".githubusercontent.com")
+    }
+
+    private fun safeVersionName(raw: String): String =
+        raw.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "update" }
+
     private suspend fun download(context: Context, info: UpdateInfo): File? = withContext(Dispatchers.IO) {
+        if (!isAllowedDownloadUrl(info.apkUrl)) {
+            _state.value = UpdateState.Failed("Blocked untrusted update download URL", info)
+            return@withContext null
+        }
         val dir = updatesDir(context)
+        val safeVer = safeVersionName(info.version)
         // Old versions are never needed again
-        dir.listFiles()?.filter { !it.name.startsWith("Spectra-${info.version}.") }?.forEach { runCatching { it.delete() } }
-        val done = File(dir, "Spectra-${info.version}.apk")
-        val part = File(dir, "Spectra-${info.version}.apk.part")
+        dir.listFiles()?.filter { !it.name.startsWith("Spectra-$safeVer.") }?.forEach { runCatching { it.delete() } }
+        val done = File(dir, "Spectra-$safeVer.apk")
+        val part = File(dir, "Spectra-$safeVer.apk.part")
 
         if (done.exists() && done.length() > 0 && (info.apkSize <= 0 || done.length() == info.apkSize)) return@withContext done
 
@@ -273,9 +288,10 @@ object SelfUpdater {
             return@withContext null
         }
 
+        var conn: HttpURLConnection? = null
         try {
-            val resumeFrom = if (part.exists()) part.length() else 0L
-            val conn = (URL(info.apkUrl).openConnection() as HttpURLConnection).apply {
+            val resumeFrom = if (part.exists() && !info.sha256.isNullOrBlank()) part.length() else 0L
+            conn = (URL(info.apkUrl).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 15_000
                 readTimeout = 30_000
                 instanceFollowRedirects = true
@@ -287,7 +303,9 @@ object SelfUpdater {
                 _state.value = UpdateState.Failed("Download failed (HTTP $code)", info)
                 return@withContext null
             }
-            val resumed = code == 206 && resumeFrom > 0
+            val contentRange = conn.getHeaderField("Content-Range")
+            val resumed = code == 206 && resumeFrom > 0 &&
+                contentRange?.startsWith("bytes $resumeFrom-") == true
             if (!resumed) part.delete()
             val already = if (resumed) resumeFrom else 0L
             val total = (conn.contentLengthLong.takeIf { it > 0 }?.plus(already)) ?: info.apkSize
@@ -334,6 +352,8 @@ object SelfUpdater {
             _state.value = UpdateState.Failed("Connection timed out. Tap retry to continue.", info); null
         } catch (e: IOException) {
             _state.value = UpdateState.Failed(e.message ?: "Download failed", info); null
+        } finally {
+            conn?.disconnect()
         }
     }
 
@@ -347,7 +367,10 @@ object SelfUpdater {
         val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else @Suppress("DEPRECATION") PackageManager.GET_SIGNATURES
         val archive = pm.getPackageArchiveInfo(file.absolutePath, flags) ?: return "The downloaded file is not a valid APK"
         if (archive.packageName != context.packageName) return "The downloaded APK is for a different app"
-        val installed = pm.getPackageInfo(context.packageName, 0)
+        val installed = pm.getPackageInfo(context.packageName, flags)
+        if (!app.spectra.tweaker.features.livecaption.CaptionAddonClient.signingCertsMatch(installed, archive)) {
+            return "The downloaded APK signature does not match the installed app"
+        }
         val newCode = if (Build.VERSION.SDK_INT >= 28) archive.longVersionCode else @Suppress("DEPRECATION") archive.versionCode.toLong()
         val curCode = if (Build.VERSION.SDK_INT >= 28) installed.longVersionCode else @Suppress("DEPRECATION") installed.versionCode.toLong()
         if (newCode <= curCode) return "This build is not newer than the installed one"

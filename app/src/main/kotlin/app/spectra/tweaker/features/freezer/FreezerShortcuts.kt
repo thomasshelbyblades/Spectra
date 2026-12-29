@@ -55,9 +55,15 @@ class FreezerShortcutActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val pkg = intent.getStringExtra(FreezerShortcuts.EXTRA_PKG)
         val groupId = intent.getStringExtra(FreezerShortcuts.EXTRA_GROUP_ID)
+        val sm = getSystemService(ShortcutManager::class.java)
+        val pinnedIds = runCatching { sm?.pinnedShortcuts?.mapTo(mutableSetOf()) { it.id } }.getOrNull().orEmpty()
 
         lifecycleScope.launch {
             if (!pkg.isNullOrBlank()) {
+                if ("unfreeze_$pkg" !in pinnedIds) {
+                    finish()
+                    return@launch
+                }
                 if (FreezerManager.isFrozen(this@FreezerShortcutActivity, pkg)) {
                     val res = FreezerManager.unfreeze(this@FreezerShortcutActivity, pkg)
                     if (!res.ok) {
@@ -73,11 +79,17 @@ class FreezerShortcutActivity : ComponentActivity() {
                 val launch = packageManager.getLaunchIntentForPackage(pkg)
                 if (launch != null) {
                     launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    startActivity(launch)
+                    runCatching { startActivity(launch) }.onFailure {
+                        Toast.makeText(this@FreezerShortcutActivity, "Could not launch $pkg", Toast.LENGTH_SHORT).show()
+                    }
                 } else {
                     Toast.makeText(this@FreezerShortcutActivity, "No launcher activity for $pkg", Toast.LENGTH_SHORT).show()
                 }
             } else if (!groupId.isNullOrBlank()) {
+                if ("freeze_group_$groupId" !in pinnedIds) {
+                    finish()
+                    return@launch
+                }
                 val state = FreezerStore.load()
                 val group = state.groups.firstOrNull { it.id == groupId }
                 if (group != null && group.packages.isNotEmpty()) {

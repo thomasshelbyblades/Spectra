@@ -475,7 +475,7 @@ fun SettingsScreen(navController: NavController) {
                                 styleOptions.forEach { (key, label) ->
                                     val selected = app.spectra.tweaker.ui.glass.UiStyle.resolve(uiStyleName).name == key
                                     val previewBg = when (key) {
-                                        "MIUIX" -> if (MaterialTheme.colorScheme.background == Color.Black) Color(0xFF1C1C1C) else Color(0xFFF5F5F5)
+                                        "MIUIX" -> MaterialTheme.colorScheme.surfaceContainerHighest
                                         else -> MaterialTheme.colorScheme.surfaceContainerHigh
                                     }
                                     val previewCorner = when (key) {
@@ -487,7 +487,7 @@ fun SettingsScreen(navController: NavController) {
                                         modifier = Modifier.weight(1f),
                                         shape = RoundedCornerShape(14.dp),
                                         color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLowest,
-                                        border = if (selected) androidx.compose.foundation.BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                                        tonalElevation = if (selected) 3.dp else 0.dp,
                                     ) {
                                         Column(
                                             modifier = Modifier.padding(10.dp),
