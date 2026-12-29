@@ -15,14 +15,14 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
 
 concurrency:
   group: spectra-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   unit-tests:
@@ -42,17 +42,13 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
       - name: Run Unit Tests
-        run: >
-          ./gradlew :app:testGithubDebugUnitTest
-          --tests "app.spectra.tweaker.data.*"
-          --tests "app.spectra.tweaker.features.powermenu.*"
-          --tests "app.spectra.tweaker.features.renderer.*"
-          --tests "app.spectra.tweaker.features.activitystudio.*"
-          --tests "app.spectra.tweaker.features.flows.*"
-          --configuration-cache --build-cache --parallel
+        run: ./gradlew :app:testGithubDebugUnitTest --configuration-cache --build-cache --parallel
 
   build:
     if: "!startsWith(github.event.head_commit.message, 'chore(changelog): auto-update changelog')"
+    needs: unit-tests
+    permissions:
+      contents: write
     name: Assemble Signed Release APK
     runs-on: ubuntu-latest
 
@@ -76,6 +72,8 @@ jobs:
 
       - name: Read Version from build.gradle.kts
         id: versioning
+        env:
+          BASE_SHA: ${{ github.event.before }}
         run: |
           # Version is set by hand in app/build.gradle.kts (see AGENTS.md); CI no longer overrides it.
           VERSION_CODE=$(grep -oP 'versionCode\s*=\s*\K[0-9]+' app/build.gradle.kts | head -1)
@@ -108,7 +106,7 @@ jobs:
           PY
 
           # Code changed in this push but the version did not: installed users will not get an update.
-          BASE="${{ github.event.before }}"
+          BASE="$BASE_SHA"
           if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
             BASE="HEAD~1"
           fi
@@ -245,50 +243,34 @@ jobs:
           bash scripts/check_m3e_ui.sh
           python3 scripts/check_wiring.py
 
-      - name: Build Debug APK
-        if: github.event_name == 'pull_request'
-        run: |
-          VERSION="${{ steps.versioning.outputs.VERSION_NAME }}"
-          ./gradlew :app:assembleGithubDebug --configuration-cache --build-cache --parallel
-          mkdir -p build/debug
-          cp app/build/outputs/apk/github/debug/*.apk "build/debug/Spectra-v${VERSION}-debug.apk"
-          ls -lh build/debug/
-
-      - name: Upload Debug APK Artifact
-        if: github.event_name == 'pull_request'
-        uses: actions/upload-artifact@v6
-        with:
-          name: Spectra-v${{ steps.versioning.outputs.VERSION_NAME }}-debug-apk
-          path: build/debug/*
-          retention-days: 14
-
       - name: Build Signed Release APK
         env:
           SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
-          KEY_ALIAS: ${{ secrets.ALIAS }}
-          KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          ORG_GRADLE_PROJECT_RELEASE_KEY_ALIAS: ${{ secrets.ALIAS }}
+          ORG_GRADLE_PROJECT_RELEASE_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
+          ORG_GRADLE_PROJECT_RELEASE_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           GH_TOKEN: ${{ github.token }}
           IS_BETA: ${{ steps.versioning.outputs.IS_BETA }}
         run: |
-          if [ -z "$SIGNING_KEY" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_STORE_PASSWORD" ] || [ -z "$KEY_PASSWORD" ]; then
+          if [ -z "$SIGNING_KEY" ] || [ -z "$ORG_GRADLE_PROJECT_RELEASE_KEY_ALIAS" ] || [ -z "$ORG_GRADLE_PROJECT_RELEASE_STORE_PASSWORD" ] || [ -z "$ORG_GRADLE_PROJECT_RELEASE_KEY_PASSWORD" ]; then
             echo "::error::Missing required signing secrets (SIGNING_KEY, ALIAS, KEY_STORE_PASSWORD, KEY_PASSWORD)."
             exit 1
           fi
-          echo "$SIGNING_KEY" | base64 -d > /tmp/signing.keystore
-          SIGN_ARGS="-PRELEASE_STORE_FILE=/tmp/signing.keystore -PRELEASE_STORE_PASSWORD=$KEY_STORE_PASSWORD -PRELEASE_KEY_ALIAS=$KEY_ALIAS -PRELEASE_KEY_PASSWORD=$KEY_PASSWORD"
+          trap 'rm -f "$RUNNER_TEMP/signing.keystore"' EXIT
+          echo "$SIGNING_KEY" | base64 -d > "$RUNNER_TEMP/signing.keystore"
+          export ORG_GRADLE_PROJECT_RELEASE_STORE_FILE="$RUNNER_TEMP/signing.keystore"
 
           echo "BUILD_APP=true" >> $GITHUB_ENV
 
           if [ "$IS_BETA" = "true" ] || ( [ "${{ github.event_name }}" = "push" ] && [[ "${{ github.ref }}" != refs/tags/v* ]] ); then
-            TASKS=":app:assembleGithubRelease"
+            TASKS=(":app:assembleGithubRelease")
             SKIP_AAB="true"
           else
-            TASKS=":app:assembleGithubRelease :app:bundlePlaystoreRelease"
+            TASKS=(":app:assembleGithubRelease" ":app:bundlePlaystoreRelease")
             SKIP_AAB="false"
           fi
           echo "SKIP_AAB=$SKIP_AAB" >> $GITHUB_ENV
-          ./gradlew $TASKS $SIGN_ARGS --configuration-cache --build-cache --parallel --no-daemon
+          ./gradlew "${TASKS[@]}" --configuration-cache --build-cache --parallel --no-daemon
 
       - name: Package Release APK
         id: package
@@ -358,8 +340,7 @@ jobs:
           git add CHANGELOG.md spectra-site/changelog.js spectra-site/changelog.html
           git diff --cached --quiet || git commit -m "chore(changelog): auto-update changelog for v${VERSION} [skip ci]"
           if ! git push; then
-            git fetch origin main
-            git rebase -X theirs origin/main || { git rebase --abort; git pull --rebase -X ours origin/main; }
+            git pull --rebase origin main
             git push
           fi
 
@@ -379,9 +360,9 @@ jobs:
           git push -f origin "$TAG"
 
           if [ "$IS_BETA" = "true" ]; then
-            RELEASE_FLAGS="--prerelease --latest=false"
+            RELEASE_FLAGS=(--prerelease --latest=false)
           else
-            RELEASE_FLAGS="--prerelease=false --latest"
+            RELEASE_FLAGS=(--prerelease=false --latest)
           fi
 
           if gh release view "$TAG" > /dev/null 2>&1; then
@@ -390,10 +371,10 @@ jobs:
             gh release edit "$TAG" \
               --title "$TITLE" \
               --notes "$NOTES" \
-              $RELEASE_FLAGS
+              "${RELEASE_FLAGS[@]}"
           else
             gh release create "$TAG" build/release/*.apk \
               --title "$TITLE" \
               --notes "$NOTES" \
-              $RELEASE_FLAGS
+              "${RELEASE_FLAGS[@]}"
           fi
