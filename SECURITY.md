@@ -2,20 +2,19 @@
 
 ## Supported Versions
 
-Use this section to tell people about which versions of your project are
-currently being supported with security updates.
+Only the latest release line receives security fixes and updates.
 
 | Version | Supported          |
 | ------- | ------------------ |
-| 5.1.x   | :white_check_mark: |
-| 5.0.x   | :x:                |
-| 4.0.x   | :white_check_mark: |
-| < 4.0   | :x:                |
+| 3.2.x   | :white_check_mark: |
+| < 3.2   | :x:                |
 
 ## Reporting a Vulnerability
 
-Use this section to tell people how to report a vulnerability.
+If you discover a security vulnerability in Spectra, please do **not** open a public issue or disclose it publicly before it is fixed.
 
-Tell them where to go, how often they can expect to get an update on a
-reported vulnerability, what to expect if the vulnerability is accepted or
-declined, etc.
+1. Use GitHub's private vulnerability reporting on this repository (**Security → Advisories → Report a vulnerability**).
+2. Include the affected version (`versionName` / `versionCode`), Android version, reproduction steps, and potential impact.
+3. You can expect an initial acknowledgment within **7 days** and a status update once the issue is reproduced and triaged.
+
+Once a fix is verified, a patched release will be published and the advisory updated accordingly.

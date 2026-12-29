@@ -33,3 +33,10 @@ captures/
 
 # Kotlin / Java temp
 *.class
+
+# Python bytecode
+__pycache__/
+*.pyc
+
+# Release build metadata
+app/release/
